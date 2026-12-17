@@ -1,0 +1,22 @@
+# Gradle / Android Studio
+.gradle/
+build/
+.kotlin/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# レシート画像・実データはコミットしない
+test-images/
+testdata-private/
+receipts/
+*.jpg
+*.jpeg
+*.heic
+*.csv
+
+# OS
+.DS_Store
