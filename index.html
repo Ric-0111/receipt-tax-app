@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#2b6cb0">
+<title>経費レシート集計（試作）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif; background: #f4f6f8; color: #222; }
+  header { background: #2b6cb0; color: #fff; padding: 12px 16px; font-size: 18px; font-weight: bold; }
+  main { padding: 12px; max-width: 720px; margin: 0 auto; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button { flex: 1; padding: 10px; border: 2px solid #2b6cb0; background: #fff; color: #2b6cb0; border-radius: 8px; font-size: 15px; font-weight: bold; }
+  .tabs button.active { background: #2b6cb0; color: #fff; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  #camera-wrap { position: relative; background: #000; border-radius: 10px; overflow: hidden; touch-action: pan-y; }
+  #video { width: 100%; display: block; }
+  #mode-label { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.6); color: #fff; padding: 6px 14px; border-radius: 20px; font-size: 15px; white-space: nowrap; }
+  .hint { font-size: 13px; color: #666; text-align: center; margin: 6px 0; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .btn { flex: 1; padding: 14px; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; color: #fff; }
+  .btn-shoot { background: #e53e3e; }
+  .btn-end { background: #4a5568; }
+  .btn-small { padding: 8px 12px; font-size: 13px; flex: none; background: #edf2f7; color: #2d3748; border-radius: 6px; border: 1px solid #cbd5e0; }
+  .status { font-size: 13px; color: #555; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+  th, td { border-bottom: 1px solid #e2e8f0; padding: 6px 4px; text-align: left; vertical-align: middle; }
+  th { background: #edf2f7; }
+  td input, td select { width: 100%; padding: 4px; font-size: 13px; border: 1px solid #cbd5e0; border-radius: 4px; }
+  .amount { text-align: right; }
+  .summary { background: #fff; border-radius: 8px; padding: 12px; margin-top: 12px; font-size: 14px; }
+  .summary div { display: flex; justify-content: space-between; padding: 4px 0; }
+  .summary .total { font-weight: bold; border-top: 2px solid #2b6cb0; margin-top: 6px; padding-top: 8px; font-size: 16px; }
+  .low { background: #fff5f5; }
+  .del { background: none; border: none; color: #e53e3e; font-size: 16px; }
+</style>
+</head>
+<body>
+<header>経費レシート集計（試作）</header>
+<main>
+  <div class="tabs">
+    <button id="tab-shoot" class="active">撮影</button>
+    <button id="tab-list">一覧・集計</button>
+  </div>
+
+  <!-- 撮影画面 -->
+  <section id="panel-shoot" class="panel active">
+    <div id="camera-wrap">
+      <video id="video" autoplay playsinline muted></video>
+      <div id="mode-label">接待交際費</div>
+    </div>
+    <p class="hint">画面を左右にスワイプして分類を切り替え → 撮影ボタンで連続撮影</p>
+    <div class="row">
+      <button id="btn-shoot" class="btn btn-shoot">撮影</button>
+      <button id="btn-end" class="btn btn-end">終了</button>
+    </div>
+    <p id="status" class="status">カメラを準備中...</p>
+    <canvas id="canvas" style="display:none"></canvas>
+  </section>
+
+  <!-- 一覧画面 -->
+  <section id="panel-list" class="panel">
+    <div class="row">
+      <button id="btn-csv" class="btn btn-small">CSVで書き出し</button>
+      <button id="btn-clear" class="btn btn-small">全件削除</button>
+    </div>
+    <p class="hint">読み取り結果を確認し、必要なら修正してください。赤背景は読み取りに自信がないものです。</p>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>日付</th><th>店名</th><th>金額</th><th>分類</th><th>相手・目的</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="summary" id="summary"></div>
+  </section>
+</main>
+
+<!-- 文字認識（ブラウザ内で動作） -->
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+(() => {
+  const MODES = ["接待交際費", "消耗品費"];
+  const STORE_KEY = "receipt-records-v1";
+
+  let modeIndex = 0;
+  let stream = null;
+  let records = JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+  let ocrWorker = null;
+  let ocrQueue = Promise.resolve();
+
+  const $ = (id) => document.getElementById(id);
+  const video = $("video"), canvas = $("canvas"), status = $("status");
+
+  // ---- タブ切替 ----
+  $("tab-shoot").onclick = () => showPanel("shoot");
+  $("tab-list").onclick = () => { showPanel("list"); renderList(); };
+  function showPanel(name) {
+    $("panel-shoot").classList.toggle("active", name === "shoot");
+    $("panel-list").classList.toggle("active", name === "list");
+    $("tab-shoot").classList.toggle("active", name === "shoot");
+    $("tab-list").classList.toggle("active", name === "list");
+  }
+
+  // ---- カメラ ----
+  async function startCamera() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } }, audio: false
+      });
+      video.srcObject = stream;
+      status.textContent = "撮影できます。";
+    } catch (e) {
+      status.textContent = "カメラを起動できませんでした。ブラウザのカメラ許可を確認してください。";
+    }
+  }
+
+  // ---- モード切替（左右スワイプ） ----
+  let touchStartX = null;
+  const wrap = $("camera-wrap");
+  wrap.addEventListener("touchstart", (e) => { touchStartX = e.touches[0].clientX; }, { passive: true });
+  wrap.addEventListener("touchend", (e) => {
+    if (touchStartX === null) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    touchStartX = null;
+    if (Math.abs(dx) > 50) setMode((modeIndex + 1) % MODES.length);
+  });
+  function setMode(i) {
+    modeIndex = i;
+    $("mode-label").textContent = MODES[modeIndex];
+  }
+
+  // ---- 撮影 ----
+  $("btn-shoot").onclick = () => {
+    if (!video.videoWidth) return;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0);
+    const imageData = canvas.toDataURL("image/jpeg", 0.85);
+    const record = {
+      id: Date.now() + Math.random(),
+      mode: MODES[modeIndex],
+      date: "", store: "", amount: null, lowConfidence: true,
+      partner: "", purpose: "", ocrDone: false
+    };
+    records.push(record);
+    save();
+    status.textContent = `${records.length}件 保存しました（読み取り中）`;
+    queueOcr(record, imageData);
+  };
+
+  $("btn-end").onclick = () => {
+    showPanel("list");
+    renderList();
+  };
+
+  // ---- 文字認識 ----
+  async function getWorker() {
+    if (!ocrWorker) {
+      ocrWorker = await Tesseract.createWorker("jpn");
+    }
+    return ocrWorker;
+  }
+  function queueOcr(record, imageData) {
+    ocrQueue = ocrQueue.then(async () => {
+      try {
+        const worker = await getWorker();
+        const { data } = await worker.recognize(imageData);
+        parseReceipt(record, data.text, data.confidence);
+      } catch (e) {
+        record.lowConfidence = true;
+      }
+      record.ocrDone = true;
+      save();
+      status.textContent = `${records.length}件 保存済み（読み取り完了 ${records.filter(r => r.ocrDone).length}件）`;
+    });
+  }
+
+  // 読み取った文字から、日付・金額・店名を推定する
+  function parseReceipt(record, text, confidence) {
+    const lines = text.split("\n").map(s => s.trim()).filter(Boolean);
+
+    // 日付（例：2026/12/18, 2026年12月18日, 26/12/18）
+    const dateMatch = text.match(/(20\d{2})[\/年\-.](\d{1,2})[\/月\-.](\d{1,2})/);
+    if (dateMatch) {
+      record.date = `${dateMatch[1]}-${dateMatch[2].padStart(2, "0")}-${dateMatch[3].padStart(2, "0")}`;
+    }
+
+    // 金額：「合計」を含む行の数字を優先、なければ最大の数字
+    let amount = null;
+    const totalLine = lines.find(l => /合\s*計|計|TOTAL|Total/.test(l));
+    const pickNumber = (s) => {
+      const nums = [...s.matchAll(/[¥￥]?\s*([\d,]{3,})\s*円?/g)]
+        .map(m => parseInt(m[1].replace(/,/g, ""), 10))
+        .filter(n => !isNaN(n) && n > 0);
+      return nums.length ? Math.max(...nums) : null;
+    };
+    if (totalLine) amount = pickNumber(totalLine);
+    if (amount === null) {
+      const all = lines.map(pickNumber).filter(n => n !== null);
+      amount = all.length ? Math.max(...all) : null;
+    }
+    record.amount = amount;
+
+    // 店名：先頭の数行から、数字や記号が少ない行を採用
+    const storeLine = lines.slice(0, 5).find(l => /[\u3040-\u30FF\u4E00-\u9FFFA-Za-z]{2,}/.test(l) && !/\d{3,}/.test(l));
+    record.store = storeLine ? storeLine.slice(0, 30) : "";
+
+    // 読み取りに自信がない項目があれば赤く表示
+    record.lowConfidence = !(record.date && record.amount && record.store) || confidence < 60;
+  }
+
+  // ---- 一覧・編集 ----
+  function renderList() {
+    const tbody = $("rows");
+    tbody.innerHTML = "";
+    records.forEach((r) => {
+      const tr = document.createElement("tr");
+      if (r.lowConfidence) tr.className = "low";
+      tr.innerHTML = `
+        <td><input type="date" value="${r.date}" data-f="date"></td>
+        <td><input type="text" value="${escapeHtml(r.store)}" data-f="store"></td>
+        <td><input type="number" class="amount" value="${r.amount ?? ""}" data-f="amount"></td>
+        <td><select data-f="mode">${MODES.map(m => `<option ${m === r.mode ? "selected" : ""}>${m}</option>`).join("")}</select></td>
+        <td><input type="text" value="${escapeHtml(r.partner + (r.purpose ? "／" + r.purpose : ""))}" data-f="partner" placeholder="例：〇〇社／打ち合わせ"></td>
+        <td><button class="del" data-del="${r.id}">✕</button></td>`;
+      tr.querySelectorAll("[data-f]").forEach(el => {
+        el.addEventListener("change", () => {
+          const f = el.dataset.f;
+          if (f === "amount") r.amount = el.value === "" ? null : Number(el.value);
+          else if (f === "partner") { r.partner = el.value; r.purpose = ""; }
+          else r[f] = el.value;
+          r.lowConfidence = false;
+          save();
+          renderSummary();
+        });
+      });
+      tr.querySelector("[data-del]").onclick = () => {
+        if (!confirm("この記録を削除しますか？")) return;
+        records = records.filter(x => x.id !== r.id);
+        save();
+        renderList();
+      };
+      tbody.appendChild(tr);
+    });
+    renderSummary();
+  }
+
+  function renderSummary() {
+    const byMode = {};
+    MODES.forEach(m => byMode[m] = 0);
+    let total = 0;
+    records.forEach(r => {
+      if (r.amount) { byMode[r.mode] = (byMode[r.mode] || 0) + r.amount; total += r.amount; }
+    });
+    const rowsHtml = MODES.map(m => `<div><span>${m}</span><span>${byMode[m].toLocaleString()} 円</span></div>`).join("");
+    $("summary").innerHTML = `${rowsHtml}<div class="total"><span>合計（${records.length}件）</span><span>${total.toLocaleString()} 円</span></div>`;
+  }
+
+  // ---- CSV書き出し ----
+  $("btn-csv").onclick = () => {
+    const header = ["日付", "店名", "金額", "分類", "相手", "目的"];
+    const lines = [header.join(",")].concat(records.map(r =>
+      [r.date, r.store, r.amount ?? "", r.mode, r.partner, r.purpose]
+        .map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")
+    ));
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `経費一覧_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
+
+  $("btn-clear").onclick = () => {
+    if (!confirm("すべての記録を削除します。よろしいですか？")) return;
+    records = [];
+    save();
+    renderList();
+  };
+
+  function save() {
+    localStorage.setItem(STORE_KEY, JSON.stringify(records));
+  }
+  function escapeHtml(s) {
+    return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  setMode(0);
+  startCamera();
+  renderList();
+})();
+</script>
+</body>
+</html>
