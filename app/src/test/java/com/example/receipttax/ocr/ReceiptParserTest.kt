@@ -74,6 +74,14 @@ class ReceiptParserTest {
     @Test fun amount_spaceSeparatedBigNumberWithTax() =
         assertEquals(15400 to true, amountOf("小計 14 000", "合計 15 400", "お預り 20 000"))
 
+    // 区切りの前後に空白が入る読み取り（実機で下3桁だけになった事例）
+    @Test fun amount_spaceAfterComma() = assertEquals(8990 to true, amountOf("合 計 8, 990"))
+    @Test fun amount_spaceBeforeComma() = assertEquals(2100 to true, amountOf("合計 2 ,100"))
+    @Test fun amount_spaceAroundComma() = assertEquals(8990 to true, amountOf("合計 8 , 990"))
+    @Test fun amount_yenThenSpaceAfterComma() = assertEquals(2100 to true, amountOf("合計 ¥2, 100"))
+    @Test fun amount_fullWidthCommaWithSpace() = assertEquals(8990 to true, amountOf("合　計　８，　９９０"))
+    @Test fun amount_noSeparatorStillWorks() = assertEquals(990 to true, amountOf("合計 990"))
+
     // ポイントの数字を拾ってしまう問題
     @Test fun amount_ignoresTotalPointsLine() =
         assertEquals(1080 to true, amountOf("合計ポイント 120", "合計 ¥1,080"))
@@ -128,6 +136,60 @@ class ReceiptParserTest {
         assertEquals("サンプル商店", p.store)
         assertEquals(660, p.amount)
         assertTrue(p.dateConfident && p.storeConfident && p.amountConfident)
+    }
+
+    /** 実機で誤読したレシートの構成を、架空の内容で再現したもの（家電量販店型）。 */
+    @Test fun parse_electronicsStyleReceipt() {
+        val text = """
+            サンプルカメラ
+            マルチメディア本店
+            電話番号 043-000-0000
+            領収書
+            様
+            2026年12月02日
+            13時27分
+            お買上明細
+            商品A 1点 8, 990
+            合 計 8, 990
+            (内消費税 817 含む)
+            10%対象 8, 990
+            (10%内消費税 817 含む)
+            ポイントカード充当利用額 8, 990
+            つり銭 0
+            《ポイント情報》
+            今回お求め時のポイント発生 0
+            お客様の合計ポイント残高 65, 619
+        """.trimIndent()
+        val p = ReceiptParser.parse(text)
+        assertEquals(8990, p.amount)
+        assertTrue(p.amountConfident)
+        assertEquals("2026-12-02", p.date)
+        assertEquals("サンプルカメラ", p.store)
+    }
+
+    /** 同じく、飲食店型（¥付き、ポイント情報あり）。 */
+    @Test fun parse_restaurantStyleReceipt() {
+        val text = """
+            株式会社テスト食堂
+            ○○支店
+            千葉県△△市□□1-2-3
+            お客様相談室 0120-000-000
+            登録番号:T0000000000000
+            2026年11月25日(水) 11時57分
+            領収証
+            商品A ¥780
+            内税品計 ¥2,100
+            合計 ¥2, 100
+            (10%対象 ¥2,100内消費税 ¥190)
+            PayPay ¥2,100
+            獲得ポイント 10P
+            利用可能ポイント 260P
+        """.trimIndent()
+        val p = ReceiptParser.parse(text)
+        assertEquals(2100, p.amount)
+        assertTrue(p.amountConfident)
+        assertEquals("2026-11-25", p.date)
+        assertEquals("株式会社テスト食堂", p.store)
     }
 
     @Test fun parse_emptyTextIsAllLowConfidence() {

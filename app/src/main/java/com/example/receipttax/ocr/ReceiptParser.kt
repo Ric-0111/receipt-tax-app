@@ -87,11 +87,14 @@ object ReceiptParser {
     )
     /** 「合計」の直後にこれが来たら金額ではない（合計点数・合計ポイントなど） */
     private val NOT_AMOUNT_AFTER_LABEL = Regex("""^\s*(?:ポイント|点数|数量|個数|枚数|品数|件数|点|個)""")
-    /** OCR が桁区切りを「 」「.」「、」「'」と読んでも 1,080 として扱う */
-    private val THOUSANDS = Regex("""(?<![\d.,])\d{1,3}(?:[ .,、'’]\d{3})+(?!\d)""")
-    private val SEPARATORS = Regex("""[ .、'’]""")
+    /**
+     * OCR は桁区切りの前後に空白を入れたり（"8, 990"）、区切りを「.」「、」「'」と読んだりする。
+     * 区切りの前後の空白は無視して、すべて 8,990 の形にそろえる（空白だけで区切られた "15 400" も同様）。
+     */
+    private val THOUSANDS = Regex("""(?<![\d.,])\d{1,3}(?:\s*[,.、'’]\s*\d{3}|\s\d{3})+(?!\d)""")
+    private val NON_DIGITS = Regex("""\D+""")
 
-    private fun unifyThousands(s: String): String = THOUSANDS.replace(s) { it.value.replace(SEPARATORS, ",") }
+    private fun unifyThousands(s: String): String = THOUSANDS.replace(s) { it.value.replace(NON_DIGITS, ",") }
 
     private val STRONG_LABEL = Regex("""合\s*計|総\s*計|お会計|ご請求|請求額|(?<![A-Za-z])TOTAL""", RegexOption.IGNORE_CASE)
     private val TAX_LABEL = Regex("""税\s*込""")
