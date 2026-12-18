@@ -19,11 +19,18 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Unit tests
-        run: ./gradlew testDebugUnitTest
-
-      - name: Build debug APK
-        run: ./gradlew assembleDebug
+      - name: Unit tests and build
+        run: |
+          set +e
+          ./gradlew --console=plain testDebugUnitTest assembleDebug 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # 失敗の要点を注釈（Annotations）にも出す
+            msg=$(grep -A25 -E "What went wrong|^e: |FAILED$" build.log | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Gradle failure::$msg"
+          fi
+          exit $status
+        shell: bash
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
