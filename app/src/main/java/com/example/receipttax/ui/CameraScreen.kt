@@ -234,22 +234,7 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
             Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
 
             // 「撮影しました」の表示
-            AnimatedVisibility(
-                visible = badgeVisible,
-                modifier = Modifier.align(Alignment.Center),
-                enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
-                exit = fadeOut(tween(300)),
-            ) {
-                Text(
-                    "✓  ${shots} 枚目",
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .background(frameColor.copy(alpha = 0.92f), RoundedCornerShape(50))
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                )
-            }
+            ShotBadge(visible = badgeVisible, count = shots, color = frameColor, modifier = Modifier.align(Alignment.Center))
         }
 
         Row(
@@ -277,6 +262,27 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
                 OutlinedButton(onClick = onFinish, shape = RoundedCornerShape(50)) { Text("終了", fontSize = 15.sp) }
             }
         }
+    }
+}
+
+/** 撮影したときに一瞬だけ出る「✓ N 枚目」の表示。 */
+@Composable
+private fun ShotBadge(visible: Boolean, count: Int, color: Color, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.6f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
+        exit = fadeOut(tween(300)),
+    ) {
+        Text(
+            "✓  $count 枚目",
+            color = Color.White,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .background(color.copy(alpha = 0.92f), RoundedCornerShape(50))
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+        )
     }
 }
 
