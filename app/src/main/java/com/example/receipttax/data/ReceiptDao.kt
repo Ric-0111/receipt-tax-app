@@ -18,6 +18,10 @@ interface ReceiptDao {
     @Query("SELECT id FROM receipts WHERE ocrDone = 0 ORDER BY id")
     suspend fun pendingIds(): List<Long>
 
+    /** まだ読み取り前で、一時画像が必要な記録のファイル名 */
+    @Query("SELECT imageName FROM receipts WHERE ocrDone = 0 AND imageName IS NOT NULL")
+    suspend fun pendingImageNames(): List<String>
+
     @Insert
     suspend fun insert(receipt: Receipt): Long
 
@@ -27,6 +31,10 @@ interface ReceiptDao {
     @Delete
     suspend fun delete(receipt: Receipt)
 
-    @Query("UPDATE receipts SET imageName = NULL")
-    suspend fun clearImageNames()
+    /** 読み取りが済んだ記録に残っている（古い版の）画像の参照を消す */
+    @Query("UPDATE receipts SET imageName = NULL WHERE ocrDone = 1")
+    suspend fun clearDoneImageNames()
+
+    @Query("DELETE FROM receipts")
+    suspend fun deleteAll()
 }

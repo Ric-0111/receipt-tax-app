@@ -16,16 +16,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.receipttax.ui.AppTheme
 import com.example.receipttax.ui.CameraScreen
-import com.example.receipttax.ui.ListScreen
+import com.example.receipttax.ui.ExpensesScreen
+import com.example.receipttax.ui.HomeScreen
+import com.example.receipttax.ui.SettingsScreen
+
+private enum class Screen { HOME, CAMERA, EXPENSES, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { App() }
+            val vm: ReceiptViewModel = viewModel()
+            AppTheme(vm.settings.data.theme) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { App(vm) }
                 }
             }
         }
@@ -33,12 +39,20 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(vm: ReceiptViewModel = viewModel()) {
-    var showList by rememberSaveable { mutableStateOf(false) }
-    if (showList) {
-        BackHandler { showList = false }
-        ListScreen(vm = vm, onBackToCamera = { showList = false })
-    } else {
-        CameraScreen(vm = vm, onFinish = { showList = true })
+private fun App(vm: ReceiptViewModel) {
+    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    val goHome = { screen = Screen.HOME }
+    if (screen != Screen.HOME) BackHandler(onBack = goHome)
+
+    when (screen) {
+        Screen.HOME -> HomeScreen(
+            vm = vm,
+            onCamera = { screen = Screen.CAMERA },
+            onExpenses = { screen = Screen.EXPENSES },
+            onSettings = { screen = Screen.SETTINGS },
+        )
+        Screen.CAMERA -> CameraScreen(vm = vm, onBack = goHome, onFinish = { screen = Screen.EXPENSES })
+        Screen.EXPENSES -> ExpensesScreen(vm = vm, onBack = goHome)
+        Screen.SETTINGS -> SettingsScreen(vm = vm, onBack = goHome)
     }
 }

@@ -13,6 +13,7 @@ import com.example.receipttax.export.CsvExporter
 import com.example.receipttax.ocr.OcrRunner
 import com.example.receipttax.ocr.ReceiptParser
 import java.io.File
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,13 +29,16 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = AppDatabase.get(app).receiptDao()
     private val ocr = OcrRunner(app)
 
+    val settings = AppSettings(app)
+
     /** 撮影順に 1 件ずつ文字認識する待ち行列（撮影は止めない） */
     private val ocrQueue = Channel<Long>(Channel.UNLIMITED)
 
     /** 書き込みを 1 本の列に並べ、編集の順序が入れ替わらないようにする */
     private val writer = Dispatchers.IO.limitedParallelism(1)
 
-    val imageDir: File = File(app.filesDir, "receipts").apply { mkdirs() }
+    /** 文字認識が終わるまでの一時画像置き場。読み取り後は画像を削除し、保存しない。 */
+    private val tempDir: File = File(app.filesDir, "receipts").apply { mkdirs() }
 
     val receipts: StateFlow<List<Receipt>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -43,15 +47,17 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.Default) {
             for (id in ocrQueue) processOcr(id)
         }
-        // 前回アプリが終了して読み取りが済んでいない分を再開する
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(writer) {
+            // 読み取り待ちでない画像（以前の版で保存した画像など）を削除して、容量を空ける
+            val keep = dao.pendingImageNames().toSet()
+            tempDir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+            dao.clearDoneImageNames()
+            // 前回アプリが終了して読み取りが済んでいない分を再開する
             dao.pendingIds().forEach { ocrQueue.trySend(it) }
         }
     }
 
-    fun newImageFile(): File = File(imageDir, "r_${System.currentTimeMillis()}_${(0..9999).random()}.jpg")
-
-    fun imageFile(r: Receipt): File? = r.imageName?.let { File(imageDir, it) }?.takeIf { it.exists() }
+    fun newImageFile(): File = File(tempDir, "r_${System.currentTimeMillis()}_${(0..9999).random()}.jpg")
 
     /** 撮影直後に呼ぶ。記録を作ってすぐ戻り、読み取りは裏で行う。 */
     fun onCaptured(file: File, category: Category) {
@@ -63,7 +69,7 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun processOcr(id: Long) {
         val current = dao.get(id) ?: return
-        val file = imageFile(current)
+        val file = current.imageName?.let { File(tempDir, it) }?.takeIf { it.exists() }
         val updated = try {
             if (file == null) throw IllegalStateException("image missing")
             val p = ReceiptParser.parse(ocr.recognize(file))
@@ -75,15 +81,17 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
                 storeLow = p.store == null || !p.storeConfident,
                 amountLow = p.amount == null || !p.amountConfident,
                 ocrDone = true,
+                imageName = null,
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            current.copy(ocrDone = true) // 読み取れなかった：すべて赤のまま手入力してもらう
+            current.copy(ocrDone = true, imageName = null) // 読み取れなかった：赤のまま手入力してもらう
         }
         withContext(writer) {
             // 読み取り中に削除された場合は何もしない
             if (dao.get(id) != null) dao.update(updated)
+            file?.delete()
         }
     }
 
@@ -94,22 +102,31 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(receipt: Receipt) {
         viewModelScope.launch(writer) {
             dao.delete(receipt)
-            receipt.imageName?.let { File(imageDir, it).delete() }
+            receipt.imageName?.let { File(tempDir, it).delete() }
         }
     }
 
-    /** 記録は残したまま、保存してある撮影画像だけをすべて削除する。 */
-    fun deleteAllImages() {
+    /** 記録をすべて削除する。 */
+    fun deleteAllData() {
         viewModelScope.launch(writer) {
-            imageDir.listFiles()?.forEach { it.delete() }
-            dao.clearImageNames()
+            dao.deleteAll()
+            tempDir.listFiles()?.forEach { it.delete() }
         }
+    }
+
+    private fun csvText(): String =
+        CsvExporter.toCsv(receipts.value) { settings.data.labelOf(it) }
+
+    fun csvFileName(): String {
+        val prefix = settings.data.csvPrefix.trim().ifEmpty { "経費一覧" }
+            .replace(Regex("""[\\/:*?"<>|]"""), "_")
+        return "${prefix}_${LocalDate.now().toString().replace("-", "")}.csv"
     }
 
     /** 選んだ保存先（ストレージアクセスフレームワークの Uri）へ CSV を書き出す。 */
     suspend fun writeCsv(uri: Uri): Boolean = withContext(Dispatchers.IO) {
         try {
-            val bytes = CsvExporter.toCsv(receipts.value).toByteArray(Charsets.UTF_8)
+            val bytes = csvText().toByteArray(Charsets.UTF_8)
             getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
         } catch (e: Exception) {
             false
@@ -117,12 +134,12 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 共有シート用の Intent を作る。 */
-    suspend fun buildShareIntent(fileName: String): Intent? = withContext(Dispatchers.IO) {
+    suspend fun buildShareIntent(): Intent? = withContext(Dispatchers.IO) {
         try {
             val app = getApplication<Application>()
             val dir = File(app.cacheDir, "exports").apply { mkdirs() }
-            val file = File(dir, fileName)
-            file.writeBytes(CsvExporter.toCsv(receipts.value).toByteArray(Charsets.UTF_8))
+            val file = File(dir, csvFileName())
+            file.writeBytes(csvText().toByteArray(Charsets.UTF_8))
             val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/csv"

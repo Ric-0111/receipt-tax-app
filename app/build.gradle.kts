@@ -14,8 +14,19 @@ android {
         applicationId = "com.example.receipttax"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    signingConfigs {
+        // 個人利用向け：署名を固定して、APK を毎回上書きインストールできるようにする（公開鍵ではなく debug 用の鍵）
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            storeType = "pkcs12"
+        }
     }
 
     buildTypes {
