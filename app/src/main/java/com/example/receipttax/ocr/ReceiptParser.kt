@@ -80,7 +80,19 @@ object ReceiptParser {
     // ---------------------------------------------------------------- 金額
 
     /** この語より後ろの数字は「合計」ではない。 */
-    private val EXCLUDE = Regex("お預|預り|預かり|お釣|釣り|釣銭|おつり|税率|消費税|内税|外税|対象|ポイント|現金|クレジット|支払|お返し|割引|値引")
+    private val POINT = Regex("""ポイント|(?<![A-Za-z])pt(?![A-Za-z])|\dP(?![A-Za-z])|マイル|スタンプ|付与|還元|残高""", RegexOption.IGNORE_CASE)
+    private val EXCLUDE = Regex(
+        """お預|預り|預かり|お釣|釣り|釣銭|おつり|税率|消費税|内税|外税|対象|現金|クレジット|支払|お返し|割引|値引|ポイント|(?<![A-Za-z])pt(?![A-Za-z])|\dP(?![A-Za-z])|マイル|スタンプ|付与|還元|残高""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** 「合計」の直後にこれが来たら金額ではない（合計点数・合計ポイントなど） */
+    private val NOT_AMOUNT_AFTER_LABEL = Regex("""^\s*(?:ポイント|点数|数量|個数|枚数|品数|件数|点|個)""")
+    /** OCR が桁区切りを「 」「.」「、」「'」と読んでも 1,080 として扱う */
+    private val THOUSANDS = Regex("""(?<![\d.,])\d{1,3}(?:[ .,、'’]\d{3})+(?!\d)""")
+    private val SEPARATORS = Regex("""[ .、'’]""")
+
+    private fun unifyThousands(s: String): String = THOUSANDS.replace(s) { it.value.replace(SEPARATORS, ",") }
+
     private val STRONG_LABEL = Regex("""合\s*計|総\s*計|お会計|ご請求|請求額|(?<![A-Za-z])TOTAL""", RegexOption.IGNORE_CASE)
     private val TAX_LABEL = Regex("""税\s*込""")
     private val KEI_LABEL = Regex("""(?<!小)計""")
@@ -97,7 +109,7 @@ object ReceiptParser {
         // 最後の手段：除外行以外にある ¥/円 付き数字の最大値（自信なし）
         val fallback = lines
             .filterNot { EXCLUDE.containsMatchIn(it) }
-            .flatMap { markedNumbers(it) }
+            .flatMap { markedNumbers(unifyThousands(it)) }
         return fallback.maxOrNull()?.let { it to false }
     }
 
@@ -105,12 +117,22 @@ object ReceiptParser {
         val out = mutableListOf<Int>()
         lines.forEachIndexed { i, line ->
             for (m in label.findAll(line)) {
+                // 「ポイント合計」「合計ポイント」など、金額ではない合計は除く
+                val before = line.substring(maxOf(0, m.range.first - 8), m.range.first)
+                if (POINT.containsMatchIn(before)) continue
                 var rest = line.substring(m.range.last + 1)
-                EXCLUDE.find(rest)?.let { rest = rest.substring(0, it.range.first) }
+                if (NOT_AMOUNT_AFTER_LABEL.containsMatchIn(rest)) continue
+                val cut = EXCLUDE.find(rest)
+                if (cut != null) {
+                    // 「合計」の直後が「お預り」などなら、この合計は金額ではない
+                    if (rest.substring(0, cut.range.first).isBlank()) continue
+                    rest = rest.substring(0, cut.range.first)
+                }
+                rest = unifyThousands(rest)
                 var nums = numbersAfterLabel(rest)
                 if (nums.isEmpty() && rest.none { it.isDigit() }) {
                     // 金額が次の行にあるレイアウト
-                    val next = lines.getOrNull(i + 1)
+                    val next = lines.getOrNull(i + 1)?.let(::unifyThousands)
                     if (next != null && !EXCLUDE.containsMatchIn(next)) {
                         nums = markedNumbers(next).ifEmpty {
                             if (ONLY_NUMBER.matches(next)) plainNumbers(next) else emptyList()

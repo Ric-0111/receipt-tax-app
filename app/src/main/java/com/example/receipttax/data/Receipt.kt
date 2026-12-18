@@ -1,5 +1,6 @@
 package com.example.receipttax.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -33,5 +34,9 @@ data class Receipt(
     val dateLow: Boolean = true,
     val storeLow: Boolean = true,
     val amountLow: Boolean = true,
+    /** 自由に書けるメモ */
+    @ColumnInfo(defaultValue = "''") val memo: String = "",
+    /** 文字認識で読み取った全文（読み違いの確認用。端末内にだけ保存する） */
+    val ocrText: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )

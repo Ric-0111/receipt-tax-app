@@ -66,6 +66,35 @@ class ReceiptParserTest {
 
     @Test fun amount_none() = assertNull(amountOf("ありがとうございました"))
 
+    // 桁区切りの読み違い（下3桁だけ拾ってしまう問題）
+    @Test fun amount_spaceInsideNumber() = assertEquals(12345 to true, amountOf("合計 ¥12 345"))
+    @Test fun amount_periodAsThousandsSeparator() = assertEquals(1080 to true, amountOf("合計 1.080"))
+    @Test fun amount_japaneseCommaAsSeparator() = assertEquals(12345 to true, amountOf("合計 ¥12、345"))
+    @Test fun amount_apostropheAsSeparator() = assertEquals(12345 to true, amountOf("合計 12'345円"))
+    @Test fun amount_spaceSeparatedBigNumberWithTax() =
+        assertEquals(15400 to true, amountOf("小計 14 000", "合計 15 400", "お預り 20 000"))
+
+    // ポイントの数字を拾ってしまう問題
+    @Test fun amount_ignoresTotalPointsLine() =
+        assertEquals(1080 to true, amountOf("合計ポイント 120", "合計 ¥1,080"))
+
+    @Test fun amount_ignoresPointTotalLine() =
+        assertEquals(1080 to true, amountOf("ポイント合計 120P", "合計 ¥1,080"))
+
+    @Test fun amount_ignoresPointsOnSameRow() =
+        assertEquals(1080 to true, amountOf("ポイント残高 5,000 合計 ¥1,080"))
+
+    @Test fun amount_ignoresPointsAfterTotal() =
+        assertEquals(1080 to true, amountOf("合計 ¥1,080 ポイント 10"))
+
+    @Test fun amount_ignoresTotalQuantity() =
+        assertEquals(1080 to true, amountOf("合計点数 3", "合計 ¥1,080"))
+
+    @Test fun amount_pointsOnlyLinesAreNotFallbackAmounts() {
+        val r = amountOf("コーヒー ¥450", "今回付与ポイント ¥9,999")!!
+        assertEquals(450, r.first)
+    }
+
     // ---- 店名 ----
 
     @Test fun store_firstTextLine() = assertEquals("サンプル書店 駅前店" to true, storeOf("サンプル書店 駅前店", "東京都千代田区1-2-3", "TEL 03-1234-5678"))

@@ -72,8 +72,10 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
         val file = current.imageName?.let { File(tempDir, it) }?.takeIf { it.exists() }
         val updated = try {
             if (file == null) throw IllegalStateException("image missing")
-            val p = ReceiptParser.parse(ocr.recognize(file))
+            val text = ocr.recognize(file)
+            val p = ReceiptParser.parse(text)
             current.copy(
+                ocrText = text,
                 date = p.date ?: "",
                 store = p.store ?: "",
                 amount = p.amount,

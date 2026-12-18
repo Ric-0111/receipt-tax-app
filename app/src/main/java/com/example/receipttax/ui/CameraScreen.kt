@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -26,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -134,11 +137,12 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
     val imageCapture = remember {
         ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
     }
+    var camera by remember { mutableStateOf<Camera?>(null) }
     LaunchedEffect(lifecycleOwner) {
         val provider = awaitCameraProvider(context)
         val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
         provider.unbindAll()
-        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+        camera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
     }
 
     fun shoot() {
@@ -206,7 +210,15 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
             Box(
-                Modifier.fillMaxSize().pointerInput(Unit) {
+                Modifier.fillMaxSize().pointerInput(camera) {
+                    // タップした場所にピントを合わせる（小さい文字を読み取りやすくする）
+                    detectTapGestures { offset ->
+                        camera?.let { cam ->
+                            val point = previewView.meteringPointFactory.createPoint(offset.x, offset.y)
+                            cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+                        }
+                    }
+                }.pointerInput(Unit) {
                     var total = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { total = 0f },
@@ -220,7 +232,7 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
             )
 
             Text(
-                "◀  左右にスワイプで分類を切り替え  ▶",
+                "◀ スワイプで分類切替 ・ タップでピント合わせ ▶",
                 color = Color.White,
                 fontSize = 12.sp,
                 modifier = Modifier

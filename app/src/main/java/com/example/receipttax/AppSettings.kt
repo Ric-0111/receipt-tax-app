@@ -18,7 +18,7 @@ data class Settings(
     /** "LAST"（前回の続き）/ Category の name */
     val startCategory: String = "LAST",
     val lastCategory: String = Category.ENTERTAINMENT.name,
-    val newestFirst: Boolean = false,
+    val newestFirst: Boolean = true,
     /** "SYSTEM" / "LIGHT" / "DARK" */
     val theme: String = "SYSTEM",
     val csvPrefix: String = "経費一覧",
@@ -76,7 +76,7 @@ class AppSettings(context: Context) {
             haptic = prefs.getBoolean("haptic", d.haptic),
             startCategory = prefs.getString("startCategory", d.startCategory) ?: d.startCategory,
             lastCategory = prefs.getString("lastCategory", d.lastCategory) ?: d.lastCategory,
-            newestFirst = prefs.getBoolean("newestFirst", d.newestFirst),
+            newestFirst = prefs.getBoolean("sortNewestFirst", d.newestFirst),
             theme = prefs.getString("theme", d.theme) ?: d.theme,
             csvPrefix = prefs.getString("csvPrefix", d.csvPrefix) ?: d.csvPrefix,
         )
@@ -92,7 +92,7 @@ class AppSettings(context: Context) {
             .putBoolean("haptic", s.haptic)
             .putString("startCategory", s.startCategory)
             .putString("lastCategory", s.lastCategory)
-            .putBoolean("newestFirst", s.newestFirst)
+            .putBoolean("sortNewestFirst", s.newestFirst)
             .putString("theme", s.theme)
             .putString("csvPrefix", s.csvPrefix)
             .apply()
