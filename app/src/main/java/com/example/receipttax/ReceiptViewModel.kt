@@ -18,11 +18,24 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** 読み取りが終わった直後に撮影画面へ知らせる内容（金額をその場で確認するため）。 */
+data class OcrNotice(
+    val id: Long,
+    val category: Category,
+    val store: String,
+    val amount: Int?,
+    /** 金額に自信がない（赤で表示する） */
+    val amountLow: Boolean,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
@@ -39,6 +52,11 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 文字認識が終わるまでの一時画像置き場。読み取り後は画像を削除し、保存しない。 */
     private val tempDir: File = File(app.filesDir, "receipts").apply { mkdirs() }
+
+    private val _notices = MutableSharedFlow<OcrNotice>(extraBufferCapacity = 16)
+
+    /** 文字認識が終わるたびに流れる。撮影画面がポップアップで金額を見せる。 */
+    val notices: SharedFlow<OcrNotice> = _notices.asSharedFlow()
 
     val receipts: StateFlow<List<Receipt>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -95,6 +113,15 @@ class ReceiptViewModel(app: Application) : AndroidViewModel(app) {
             if (dao.get(id) != null) dao.update(updated)
             file?.delete()
         }
+        _notices.tryEmit(
+            OcrNotice(
+                id = updated.id,
+                category = Category.fromName(updated.category),
+                store = updated.store,
+                amount = updated.amount,
+                amountLow = updated.amountLow || updated.amount == null,
+            ),
+        )
     }
 
     fun update(receipt: Receipt) {

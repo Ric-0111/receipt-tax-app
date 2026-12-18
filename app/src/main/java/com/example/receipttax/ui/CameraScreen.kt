@@ -45,12 +45,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,11 +68,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.receipttax.OcrNotice
 import com.example.receipttax.ReceiptViewModel
 import com.example.receipttax.data.Category
 import kotlin.coroutines.resume
@@ -129,6 +133,19 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
             badgeVisible = true
             delay(900)
             badgeVisible = false
+        }
+    }
+
+    // 読み取りが終わった順に、金額をポップアップで見せる（連続撮影中でも確認できる）
+    val notices = remember { mutableStateListOf<OcrNotice>() }
+    LaunchedEffect(Unit) {
+        vm.notices.collect { n ->
+            notices.add(n)
+            if (notices.size > 3) notices.removeAt(0)
+            launch {
+                delay(4000)
+                notices.remove(n)
+            }
         }
     }
 
@@ -246,6 +263,13 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
             Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
 
             // 「撮影しました」の表示
+            Column(
+                Modifier.align(Alignment.TopCenter).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                notices.forEach { n -> NoticeCard(n, settings.colorOf(n.category)) }
+            }
+
             ShotBadge(visible = badgeVisible, count = shots, color = frameColor, modifier = Modifier.align(Alignment.Center))
         }
 
@@ -272,6 +296,42 @@ fun CameraScreen(vm: ReceiptViewModel, onBack: () -> Unit, onFinish: () -> Unit)
             )
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 OutlinedButton(onClick = onFinish, shape = RoundedCornerShape(50)) { Text("終了", fontSize = 15.sp) }
+            }
+        }
+    }
+}
+
+/** 読み取り結果（店名と金額）の小さなポップアップ。金額に自信がないときは赤で知らせる。 */
+@Composable
+private fun NoticeCard(n: OcrNotice, color: Color) {
+    val red = Color(0xFFD32F2F)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.95f),
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).background(color, CircleShape))
+            Text(
+                n.store.ifBlank { "店名なし" },
+                color = Color(0xFF1B2433),
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).padding(horizontal = 10.dp),
+            )
+            Text(
+                n.amount?.let { String.format(java.util.Locale.JAPAN, "¥%,d", it) } ?: "金額を確認",
+                color = if (n.amountLow) red else Color(0xFF1B2433),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            if (n.amountLow && n.amount != null) {
+                Text("要確認", color = red, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
             }
         }
     }
